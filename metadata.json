@@ -1,0 +1,6 @@
+{
+  "name": "بوابة طيران PTFS",
+  "description": "بوابة عمليات طيران احترافية باللغة العربية للاعبي Pilot Training Flight Simulator (PTFS) في روبلوكس: لوحة الرحلات المباشرة FIDS، حجز المسافرين وبطاقة الصعود، مخطط الرحلات وحاسبة الوقود، وبوابة الطيارين وسجل الطيران.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

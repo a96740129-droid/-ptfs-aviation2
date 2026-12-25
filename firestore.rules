@@ -1,0 +1,399 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive Helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidIata(code) {
+      return code is string && code.size() == 2 && code.matches('^[A-Z0-9]{2}$');
+    }
+
+    function isValidIcao(code) {
+      return code is string && code.size() == 4 && code.matches('^[A-Z]{4}$');
+    }
+
+    function isValidOpsCode(code) {
+      return code is string && code.size() == 7 && code.matches('^[A-Z0-9]{2}-[0-9]{4}$');
+    }
+
+    function isValidPnr(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidTrackingCode(code) {
+      return code is string && code.size() >= 8 && code.size() <= 12 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'ahmedimk058@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isAirlineManagerFor(airlineCode) {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/airlineMembers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/airlineMembers/$(request.auth.uid)).data.airlineCode == airlineCode;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'grantedAt']) &&
+        isValidId(data.uid) &&
+        data.grantedAt is number && data.grantedAt >= 0;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['discordUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['discordUrl', 'updatedAt']) &&
+        data.discordUrl is string && data.discordUrl.size() <= 300 &&
+        (data.discordUrl.size() == 0 || data.discordUrl.matches('^https://.*')) &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidNotam(data) {
+      return data.keys().hasAll(['active', 'message', 'severity', 'updatedAt']) &&
+        data.keys().hasOnly(['active', 'message', 'severity', 'updatedAt']) &&
+        data.active is bool &&
+        data.message is string && data.message.size() <= 240 &&
+        data.severity in ['info', 'urgent'] &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidRule(data) {
+      return data.keys().hasAll(['section', 'title', 'body', 'updatedAt']) &&
+        data.keys().hasOnly(['section', 'title', 'body', 'updatedAt']) &&
+        data.section in ['accreditation', 'operations', 'violations', 'passengers'] &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 5 && data.body.size() <= 800 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidNews(data) {
+      return data.keys().hasAll(['title', 'body', 'category', 'publishedAt']) &&
+        data.keys().hasOnly(['title', 'body', 'category', 'imageUrl', 'publishedAt']) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 5 && data.body.size() <= 1000 &&
+        data.category in ['news', 'update', 'event'] &&
+        isOptionalString(data, 'imageUrl', 700000) &&
+        data.publishedAt is number && data.publishedAt >= 0;
+    }
+
+    function isValidAirline(data) {
+      return data.keys().hasAll(['iataCode', 'icaoCode', 'accountingPrefix', 'nameAr', 'nameEn', 'countryAr', 'hqIcao', 'violationCount', 'registeredAt']) &&
+        data.keys().hasOnly(['iataCode', 'icaoCode', 'accountingPrefix', 'nameAr', 'nameEn', 'countryAr', 'hqIcao', 'ownerName', 'violationCount', 'isCore', 'registeredAt']) &&
+        isValidIata(data.iataCode) &&
+        data.icaoCode is string && data.icaoCode.size() == 3 && data.icaoCode.matches('^[A-Z]{3}$') &&
+        data.accountingPrefix is string && data.accountingPrefix.size() == 3 && data.accountingPrefix.matches('^[0-9]{3}$') &&
+        data.nameAr is string && data.nameAr.size() >= 2 && data.nameAr.size() <= 60 &&
+        data.nameEn is string && data.nameEn.size() >= 2 && data.nameEn.size() <= 60 &&
+        data.countryAr is string && data.countryAr.size() >= 2 && data.countryAr.size() <= 40 &&
+        isValidIcao(data.hqIcao) &&
+        isOptionalString(data, 'ownerName', 80) &&
+        data.violationCount is number && data.violationCount >= 0 && data.violationCount <= 10000 &&
+        isOptionalBool(data, 'isCore') &&
+        data.registeredAt is number && data.registeredAt >= 0;
+    }
+
+    function isValidAirlineCode(data) {
+      return data.keys().hasAll(['opsCode', 'airlineCode', 'createdAt']) &&
+        data.keys().hasOnly(['opsCode', 'airlineCode', 'createdAt']) &&
+        isValidOpsCode(data.opsCode) &&
+        isValidIata(data.airlineCode) &&
+        data.createdAt is number && data.createdAt >= 0;
+    }
+
+    function isValidAirlineMember(data) {
+      return data.keys().hasAll(['uid', 'airlineCode', 'claimCode', 'claimedAt']) &&
+        data.keys().hasOnly(['uid', 'airlineCode', 'claimCode', 'claimedAt']) &&
+        isValidId(data.uid) &&
+        isValidIata(data.airlineCode) &&
+        isValidOpsCode(data.claimCode) &&
+        data.claimedAt is number && data.claimedAt >= 0;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll(['ownerContact', 'nameAr', 'nameEn', 'proposedIataCode', 'hqIcao', 'fleetCount', 'fleetTypes', 'status', 'submittedAt']) &&
+        data.keys().hasOnly(['ownerContact', 'nameAr', 'nameEn', 'proposedIataCode', 'hqIcao', 'fleetCount', 'fleetTypes', 'status', 'submittedAt', 'reviewedAt']) &&
+        data.ownerContact is string && data.ownerContact.size() >= 2 && data.ownerContact.size() <= 80 &&
+        data.nameAr is string && data.nameAr.size() >= 2 && data.nameAr.size() <= 60 &&
+        data.nameEn is string && data.nameEn.size() >= 2 && data.nameEn.size() <= 60 &&
+        isValidIata(data.proposedIataCode) &&
+        isValidIcao(data.hqIcao) &&
+        data.fleetCount is number && data.fleetCount >= 1 && data.fleetCount <= 200 &&
+        data.fleetTypes is string && data.fleetTypes.size() >= 2 && data.fleetTypes.size() <= 300 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.submittedAt is number && data.submittedAt >= 0 &&
+        isOptionalNumber(data, 'reviewedAt');
+    }
+
+    function isValidFlight(data) {
+      return data.keys().hasAll(['flightNumber', 'airlineCode', 'origin', 'destination', 'aircraft', 'gate', 'scheduledTime', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['flightNumber', 'airlineCode', 'origin', 'destination', 'aircraft', 'gate', 'scheduledTime', 'status', 'createdAt', 'updatedAt']) &&
+        data.flightNumber is string && data.flightNumber.size() >= 3 && data.flightNumber.size() <= 10 && data.flightNumber.matches('^[A-Z0-9]+$') &&
+        isValidIata(data.airlineCode) &&
+        isValidIcao(data.origin) &&
+        isValidIcao(data.destination) &&
+        data.origin != data.destination &&
+        data.aircraft is string && data.aircraft.size() >= 2 && data.aircraft.size() <= 50 &&
+        data.gate is string && data.gate.size() >= 1 && data.gate.size() <= 10 &&
+        data.scheduledTime is string && data.scheduledTime.size() == 5 && data.scheduledTime.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.status in ['ontime', 'boarding', 'departed', 'delayed'] &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        isOptionalNumber(data, 'updatedAt');
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll(['ticketNumber', 'ticketDigits', 'pnr', 'robloxUsername', 'airlineCode', 'flightNumber', 'origin', 'destination', 'aircraft', 'travelClass', 'seat', 'gate', 'boardingTime', 'departureTime', 'terminal', 'travelDate', 'issuedAt']) &&
+        data.keys().hasOnly(['ticketNumber', 'ticketDigits', 'pnr', 'robloxUsername', 'airlineCode', 'flightNumber', 'origin', 'destination', 'aircraft', 'travelClass', 'seat', 'gate', 'boardingTime', 'departureTime', 'terminal', 'travelDate', 'issuedAt']) &&
+        data.ticketNumber is string && data.ticketNumber.size() == 14 && data.ticketNumber.matches('^[0-9]{3}-[0-9]{10}$') &&
+        data.ticketDigits is string && data.ticketDigits.size() == 13 && data.ticketDigits.matches('^[0-9]{13}$') &&
+        isValidPnr(data.pnr) &&
+        data.robloxUsername is string && data.robloxUsername.size() >= 2 && data.robloxUsername.size() <= 40 &&
+        isValidIata(data.airlineCode) &&
+        data.flightNumber is string && data.flightNumber.size() >= 3 && data.flightNumber.size() <= 10 &&
+        isValidIcao(data.origin) &&
+        isValidIcao(data.destination) &&
+        data.aircraft is string && data.aircraft.size() >= 2 && data.aircraft.size() <= 50 &&
+        data.travelClass in ['economy', 'business', 'first'] &&
+        data.seat is string && data.seat.size() >= 2 && data.seat.size() <= 5 &&
+        data.gate is string && data.gate.size() >= 1 && data.gate.size() <= 10 &&
+        data.boardingTime is string && data.boardingTime.size() == 5 &&
+        data.departureTime is string && data.departureTime.size() == 5 &&
+        data.terminal is string && data.terminal.size() >= 1 && data.terminal.size() <= 10 &&
+        data.travelDate is string && data.travelDate.size() == 10 &&
+        data.issuedAt is number && data.issuedAt >= 0;
+    }
+
+    function isValidStats(data) {
+      return data.keys().hasAll(['ticketsCount', 'updatedAt']) &&
+        data.keys().hasOnly(['ticketsCount', 'updatedAt']) &&
+        data.ticketsCount is number && data.ticketsCount >= 0 && data.ticketsCount <= 10000000 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidViolation(data) {
+      return data.keys().hasAll(['airlineCode', 'reason', 'penalty', 'createdAt']) &&
+        data.keys().hasOnly(['airlineCode', 'reason', 'penalty', 'createdAt', 'acknowledgedAt']) &&
+        isValidIata(data.airlineCode) &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 240 &&
+        data.penalty is string && data.penalty.size() >= 2 && data.penalty.size() <= 120 &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        isOptionalNumber(data, 'acknowledgedAt');
+    }
+
+    function isValidSupportRequest(data) {
+      return data.keys().hasAll(['trackingCode', 'type', 'senderName', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['trackingCode', 'type', 'senderName', 'airlineCode', 'message', 'status', 'adminReply', 'repliedAt', 'createdAt']) &&
+        isValidTrackingCode(data.trackingCode) &&
+        data.type in ['complaint', 'appeal', 'inquiry'] &&
+        data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80 &&
+        isOptionalString(data, 'airlineCode', 2) &&
+        data.message is string && data.message.size() >= 8 && data.message.size() <= 1000 &&
+        data.status in ['open', 'replied', 'resolved'] &&
+        isOptionalString(data, 'adminReply', 1000) &&
+        isOptionalNumber(data, 'repliedAt') &&
+        data.createdAt is number && data.createdAt >= 0;
+    }
+
+    // ---- Collection Rules ----
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming()) && incoming().uid == uid;
+      allow update: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming()) && incoming().uid == existing().uid;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /settings/{docId} {
+      allow get: if isValidId(docId) && docId == 'site';
+      allow list: if false;
+      allow create, update: if isValidId(docId) && docId == 'site' && isAdmin() && isValidSiteSettings(incoming());
+      allow delete: if isValidId(docId) && docId == 'site' && isAdmin();
+    }
+
+    match /notam/{docId} {
+      allow get: if isValidId(docId) && docId == 'current';
+      allow list: if false;
+      allow create, update: if isValidId(docId) && docId == 'current' && isAdmin() && isValidNotam(incoming());
+      allow delete: if isValidId(docId) && docId == 'current' && isAdmin();
+    }
+
+    match /rules/{ruleId} {
+      allow get: if isValidId(ruleId);
+      allow list: if true;
+      allow create: if isValidId(ruleId) && isAdmin() && isValidRule(incoming());
+      allow update: if isValidId(ruleId) && isAdmin() && isValidRule(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['section', 'title', 'body', 'updatedAt']);
+      allow delete: if isValidId(ruleId) && isAdmin();
+    }
+
+    match /news/{newsId} {
+      allow get: if isValidId(newsId);
+      allow list: if true;
+      allow create: if isValidId(newsId) && isAdmin() && isValidNews(incoming());
+      allow update: if isValidId(newsId) && isAdmin() && isValidNews(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'imageUrl', 'publishedAt']);
+      allow delete: if isValidId(newsId) && isAdmin();
+    }
+
+    match /airlines/{iataCode} {
+      allow get: if isValidIata(iataCode);
+      allow list: if true;
+      allow create: if isValidIata(iataCode) && isAdmin() && isValidAirline(incoming()) && incoming().iataCode == iataCode;
+      allow update: if isValidIata(iataCode) && isAdmin() && isValidAirline(incoming()) &&
+        incoming().iataCode == existing().iataCode &&
+        incoming().registeredAt == existing().registeredAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['icaoCode', 'accountingPrefix', 'nameAr', 'nameEn', 'countryAr', 'hqIcao', 'ownerName', 'violationCount', 'isCore']);
+      allow delete: if isValidIata(iataCode) && isAdmin();
+    }
+
+    // Secret airline operating codes: NO public list, exact get only for verified signed-in claimers
+    match /airlineCodes/{opsCode} {
+      allow get: if isValidOpsCode(opsCode) && (isAdmin() || isEmailVerified());
+      allow list: if isAdmin();
+      allow create: if isValidOpsCode(opsCode) && isAdmin() && isValidAirlineCode(incoming()) &&
+        incoming().opsCode == opsCode &&
+        exists(/databases/$(database)/documents/airlines/$(incoming().airlineCode));
+      allow update: if isValidOpsCode(opsCode) && isAdmin() && isValidAirlineCode(incoming()) &&
+        incoming().opsCode == existing().opsCode &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['airlineCode', 'createdAt']);
+      allow delete: if isValidOpsCode(opsCode) && isAdmin();
+    }
+
+    // Binding verified Google UID -> approved airline via valid secret opsCode
+    match /airlineMembers/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isEmailVerified() && isValidAirlineMember(incoming()) &&
+        uid == request.auth.uid && incoming().uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/airlineCodes/$(incoming().claimCode)) &&
+        get(/databases/$(database)/documents/airlineCodes/$(incoming().claimCode)).data.airlineCode == incoming().airlineCode;
+      allow update: if isValidId(uid) && isAdmin() && isValidAirlineMember(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['airlineCode', 'claimCode', 'claimedAt']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /applications/{appId} {
+      allow get: if isValidId(appId);
+      allow list: if true;
+      allow create: if isValidId(appId) && isValidApplication(incoming()) &&
+        incoming().status == 'pending' &&
+        !('reviewedAt' in incoming());
+      allow update: if isValidId(appId) && isAdmin() && isValidApplication(incoming()) &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt']);
+      allow delete: if isValidId(appId) && isAdmin();
+    }
+
+    match /flights/{flightId} {
+      allow get: if isValidId(flightId);
+      allow list: if true;
+      allow create: if isValidId(flightId) && isValidFlight(incoming()) &&
+        (isAdmin() || isAirlineManagerFor(incoming().airlineCode)) &&
+        exists(/databases/$(database)/documents/airlines/$(incoming().airlineCode));
+      allow update: if isValidId(flightId) && isValidFlight(incoming()) &&
+        incoming().airlineCode == existing().airlineCode &&
+        incoming().createdAt == existing().createdAt &&
+        (isAdmin() || isAirlineManagerFor(existing().airlineCode)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['flightNumber', 'origin', 'destination', 'aircraft', 'gate', 'scheduledTime', 'status', 'updatedAt']);
+      allow delete: if isValidId(flightId) && (isAdmin() || isAirlineManagerFor(existing().airlineCode));
+    }
+
+    match /tickets/{pnr} {
+      allow get: if isValidPnr(pnr);
+      allow list: if isAdmin() || (isEmailVerified() && isAirlineManagerFor(resource.data.airlineCode));
+      allow create: if isValidPnr(pnr) && isValidTicket(incoming()) &&
+        incoming().pnr == pnr &&
+        exists(/databases/$(database)/documents/airlines/$(incoming().airlineCode));
+      allow update: if isValidPnr(pnr) && isAdmin() && isValidTicket(incoming()) &&
+        incoming().pnr == existing().pnr &&
+        incoming().issuedAt == existing().issuedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['seat', 'gate', 'boardingTime', 'departureTime', 'terminal', 'travelClass', 'travelDate']);
+      allow delete: if isValidPnr(pnr);
+    }
+
+    match /stats/{docId} {
+      allow get: if isValidId(docId) && docId == 'network';
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'network' && isValidStats(incoming()) &&
+        (isAdmin() || incoming().ticketsCount == 1);
+      allow update: if isValidId(docId) && docId == 'network' && isValidStats(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['ticketsCount', 'updatedAt']) &&
+        (isAdmin() || incoming().ticketsCount == existing().ticketsCount + 1 || incoming().ticketsCount == existing().ticketsCount - 1);
+      allow delete: if isValidId(docId) && docId == 'network' && isAdmin();
+    }
+
+    match /violations/{violationId} {
+      allow get: if isValidId(violationId) && (isAdmin() || isAirlineManagerFor(existing().airlineCode));
+      allow list: if isAdmin() || (isEmailVerified() && isAirlineManagerFor(resource.data.airlineCode));
+      allow create: if isValidId(violationId) && isAdmin() && isValidViolation(incoming()) &&
+        exists(/databases/$(database)/documents/airlines/$(incoming().airlineCode));
+      allow update: if isValidId(violationId) && isValidViolation(incoming()) &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'penalty', 'acknowledgedAt'])) ||
+          (isAirlineManagerFor(existing().airlineCode) &&
+            incoming().airlineCode == existing().airlineCode &&
+            incoming().reason == existing().reason &&
+            incoming().penalty == existing().penalty &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedAt']))
+        );
+      allow delete: if isValidId(violationId) && isAdmin();
+    }
+
+    match /supportRequests/{trackingCode} {
+      allow get: if isValidTrackingCode(trackingCode);
+      allow list: if isAdmin();
+      allow create: if isValidTrackingCode(trackingCode) && isValidSupportRequest(incoming()) &&
+        incoming().trackingCode == trackingCode &&
+        incoming().status == 'open' &&
+        !('adminReply' in incoming()) &&
+        !('repliedAt' in incoming());
+      allow update: if isValidTrackingCode(trackingCode) && isAdmin() && isValidSupportRequest(incoming()) &&
+        incoming().trackingCode == existing().trackingCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'repliedAt']);
+      allow delete: if isValidTrackingCode(trackingCode) && isAdmin();
+    }
+  }
+}
